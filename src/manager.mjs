@@ -349,7 +349,7 @@ export class Manager {
         this.checkWorkspace(s.cwd, s.id);
         if ((s.task?.no_progress_rounds || 0) >= 2 && (!args.brief || fingerprint(args.brief) === fingerprint(s.brief))) throw new Error('Two reviews found no progress. Reconsider the approach and provide an updated brief, or explain the blocker instead of repeating the same task.');
         const brief = args.brief || s.brief;
-        if (['research','review'].includes(brief?.kind) && (args.sandbox || s.sandbox) !== 'read-only') throw new Error('Research/review continuation requires read-only sandbox');
+        if (['design','research','review'].includes(brief?.kind) && (args.sandbox || s.sandbox) !== 'read-only') throw new Error('Design/research/review continuation requires read-only sandbox');
         if (args.sandbox && args.sandbox !== s.sandbox) {
           await this.client.request('thread/resume', { threadId: s.threadId, cwd: s.cwd, sandbox: args.sandbox, approvalPolicy: 'on-request' });
           s.sandbox = args.sandbox;

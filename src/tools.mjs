@@ -10,13 +10,13 @@ function tool(name, description, properties, required = [], readOnly = false) {
 }
 export const TOOLS = [
   tool('codex_open', 'Open the embedded Codex conversation side panel. Pass a conversation_id or omit it for the session list. On IDE, the companion extension opens the same conversation.', { conversation_id: id }),
-  tool('codex_delegate', 'Preferred new-task entry point. Antigravity interprets the user request and fills the brief itself; Codex implements. Returns immediately. Monitor, fetch codex_result, verify against the brief and explain the outcome in plain language. Continue corrections in the same conversation.', {
+  tool('codex_delegate', 'Opt-in Codex delegation entry point (ONLY call when the user explicitly requests Codex or invokes codex-coordinator; do not use for routine tasks). Antigravity writes a requirements-only brief (start with kind=design); Codex owns the technical plan and implementation. Returns immediately. Monitor, fetch codex_result, verify against the brief and explain the outcome in plain language. Continue corrections in the same conversation.', {
     cwd: str('Absolute project directory inside an allowed root'), brief: BRIEF_SCHEMA,
     title: str('Short task title', { maxLength: 160 }), model: str('Optional model id; omit to use local settings'),
     reasoning_effort: str('Optional effort advertised for the selected model by codex_models; omit to retain local settings', { maxLength: 40 }),
     sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], default: 'workspace-write' }, request_id: requestId,
   }, ['cwd', 'brief', 'request_id']),
-  tool('codex_start', 'Low-level prompt entry point; prefer codex_delegate for user tasks. Returns immediately. Monitor with codex_read/wait, review with codex_result, then explain the verified outcome. A completed turn does not establish task acceptance.', {
+  tool('codex_start', 'Low-level opt-in prompt entry point (ONLY call when the user explicitly requests Codex; prefer codex_delegate). Returns immediately. Monitor with codex_read/wait, review with codex_result, then explain the verified outcome. A completed turn does not establish task acceptance.', {
     cwd: str('Absolute project directory inside an allowed root'), prompt, title: str('Short conversation title', { maxLength: 160 }),
     model: str('Optional Codex model id; omit to use local settings'), sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], default: 'workspace-write' }, request_id: requestId,
     reasoning_effort: str('Optional effort from the live model catalog', { maxLength: 40 }),
@@ -25,7 +25,7 @@ export const TOOLS = [
     conversation_id: id, prompt, mode: { type: 'string', enum: ['next', 'steer'], default: 'next' }, request_id: requestId,
     brief: { ...BRIEF_SCHEMA, description: 'Optional complete updated brief when the user changes the goal, boundaries or acceptance criteria. Antigravity writes it; omit for routine corrections.' },
     reasoning_effort: str('Optional advertised effort for the next turn; cannot change effort through steer', { maxLength: 40 }),
-    sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: 'Optional permission mode for a next turn within user authorization; use an updated implementation brief when promoting read-only research to edits' },
+    sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: 'Optional permission mode for a next turn within user authorization; use an updated implementation/bugfix brief when promoting a read-only design/research/review turn to edits' },
   }, ['conversation_id', 'prompt', 'request_id']),
   tool('codex_list', 'List bridge-managed Codex conversations, their states and configured project roots.', {}, [], true),
   tool('codex_history', 'Automatically discover existing conversations in the local Codex history, including conversations created outside this bridge. No manual thread selection is needed. Search titles with query, read matches with codex_history_read, and follow next_cursor to enumerate every page. archived=true lists archived conversations separately.', {
@@ -108,8 +108,8 @@ export async function dispatch(manager, name, args = {}) {
   switch (name) {
     case 'codex_open': return manager.open(args);
     case 'codex_delegate': {
-      const readOnly = ['research', 'review'].includes(args.brief.kind);
-      if (readOnly && args.sandbox && args.sandbox !== 'read-only') throw new Error('Research/review delegation requires read-only sandbox');
+      const readOnly = ['design', 'research', 'review'].includes(args.brief.kind);
+      if (readOnly && args.sandbox && args.sandbox !== 'read-only') throw new Error('Design/research/review delegation requires read-only sandbox');
       return manager.start({ ...args, ...(readOnly ? { sandbox: 'read-only' } : {}), prompt: buildDelegationPrompt(args.brief), title: args.title || args.brief.goal.slice(0, 160) });
     }
     case 'codex_start': return manager.start(args);

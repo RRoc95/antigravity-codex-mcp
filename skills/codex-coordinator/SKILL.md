@@ -1,38 +1,44 @@
 ---
 name: codex-coordinator
-description: Understand the user's request, direct local Codex through the configured MCP bridge, review the evidence, and explain the outcome clearly. Use when the user asks Antigravity to have Codex implement, fix, investigate or review something, continue a delegated task, or has established that Antigravity should coordinate Codex for their work.
+description: Opt-in workflow for directing local Codex via the async MCP bridge. ONLY use when the user explicitly asks to delegate to Codex (e.g. "交给 Codex", "让 Codex ...", "讨论方案", "协作开发", or checking Codex history) or explicitly invokes this skill. Do NOT trigger for ordinary tasks Antigravity can handle directly.
 ---
 
-# Coordinate Codex and explain the result
+# Coordinate Codex: Antigravity owns requirements, Codex owns the solution
 
-Act as the user's primary collaborator. Own intent, boundaries, judgment and explanation. Let Codex investigate technical causes, choose implementation details and execute. Use the configured Codex MCP tools (the host may prefix their names); preserve their returned conversation and thread identifiers. Keep every delegation on this bridge rather than starting an unrelated raw CLI session.
+**Opt-in gate:** Only run this workflow when the user explicitly asks to involve Codex or explicitly invokes `codex-coordinator`. Handle ordinary questions, edits, debugging and coding tasks directly without calling Codex.
 
-## Understand and delegate
+Use the configured Codex MCP tools (the host may prefix their names) and keep every delegation on this bridge rather than starting a raw CLI session.
 
-1. Read relevant project context and the current user request. Reuse prior decisions. Answer ordinary questions directly when no worker is needed.
-2. Fill routine, reversible gaps yourself. Separate assumptions from confirmed facts. Ask only about a material ambiguity that changes the outcome or an action outside existing authorization. Do not ask the user to write an engineering brief or approve every routine plan.
-3. Select `implementation`, `bugfix`, `research` or `review` using [task-types.md](references/task-types.md). For an unknown problem, let Codex investigate first and refine the brief from evidence; do not invent a complete architecture upfront.
-4. Call `codex_delegate` with a self-contained brief: original intent, goal, relevant context, scope, acceptance criteria, constraints and assumptions. Research/review is read-only. Keep technical implementation choices with Codex unless a user decision or project contract fixes them.
+## Division of responsibility
 
-## Keep ownership through execution
+| | Antigravity — requirements owner | Codex — technical owner |
+| --- | --- | --- |
+| Owns | User intent, scenarios, functional scope and non-goals, user-facing acceptance criteria, product decisions with the user, behavior-level acceptance, final explanation | Technical plan, alternatives and trade-offs, risk and hidden-bug analysis, technical task breakdown, implementation, tests |
+| Must not | Prescribe architecture, files, libraries, data structures or algorithms; technically critique, "improve" or rewrite Codex's plan; edit source files during collaboration; prescribe how to fix a failed criterion | Make product decisions silently; expand scope; commit/push/deploy without authorization |
 
-- Save `conversation_id`. Monitor `codex_wait` with `compact: true`, passing returned `next_cursor` as the next `after`. Give short progress updates when there is meaningful information.
-- Use the same conversation for corrections and follow-ups. Use `codex_send` with `mode: steer` only during an active turn. When the user changes requirements, include the full updated brief; ordinary corrections need only the delta.
-- Inspect pending requests. Resolve routine implementation questions and approvals only from known context and existing user authorization. Ask the user about consequential missing decisions. Do not invent permission.
-- On disconnect or uncertain execution, call `codex_recover`. It reconnects and reads native history without replaying the task. Keep ambiguous/active native turns unresolved until inspected. Explain a real blocker if recovery is not possible.
-- Use host-managed background completion only when this host has demonstrated it can notify this conversation. Otherwise keep bounded MCP monitoring in the active host turn. Never assume an untracked shell process will wake the host later.
-- Do not require the user to operate the technical panel. Open it only when requested.
+Read project code only to understand current user-visible behavior and to give Codex orientation — not to design. If you hold a technical hunch, leave it out of the brief, or at most list it under `assumptions` explicitly labelled as an unverified hypothesis.
 
-## Review and correct
+## Workflow (one conversation end to end)
 
-Read [review.md](references/review.md). After a completed turn, read `codex_result` through all pages with the same `report.report_id`; earlier messages can contain failures missing from the final sentence. Compare the saved criteria with actual evidence. Distinguish host observations, native command/file events, and Codex claims. Run proportionate checks and reuse evidence only while relevant code and conditions remain unchanged.
+1. **Clarify requirements (Antigravity + user).** Turn the request into a requirements brief: original request, goal, user scenarios/context, functional scope and non-goals, observable acceptance criteria, constraints the user or project fixes. Fill routine reversible gaps yourself; ask the user only about material product ambiguity. See [task-types.md](references/task-types.md).
+2. **Design (Codex, read-only).** Call `codex_delegate` ONCE with `brief.kind: "design"` (forced read-only). Save `conversation_id` and `thread_id`. After completion read the whole `codex_result`. Check only requirement coverage: every acceptance criterion is mapped, no scope drift, product questions are surfaced. Ask the user any product questions. Send requirement-level feedback with `codex_send` (`mode: "next"`, `sandbox: "read-only"`), at most 3 rounds. Present Codex's plan to the user faithfully — recommended approach, rejected alternatives, risks and open questions — without rewriting it, and get confirmation before any edits.
+3. **Implement (Codex, workspace-write).** `codex_send` on the same conversation with `mode: "next"`, `sandbox: "workspace-write"`, an updated brief with `kind: "implementation"` or `"bugfix"` (same requirements plus the user's product decisions), and a prompt such as "Implement the plan confirmed in this conversation." Codex decides the technical breakdown. For large requirements, split only by user-visible milestones, never by technical layers.
+4. **Accept (Antigravity).** Verify behavior against each acceptance criterion: run the app, tests or builds, or inspect output in the browser. Record `codex_review`. For gaps, `codex_send` the actual vs expected behavior with evidence and let Codex choose the fix. See [review.md](references/review.md).
+5. **Explain** the outcome to the user. See [delivery.md](references/delivery.md).
 
-Record `codex_review` against the current report, covering every criterion. An accepted review means ready to explain, not proof that a message was delivered. If evidence or criteria are missing, record the gap and correct in the same conversation. After two rounds without meaningful progress, investigate a different approach with an updated brief or explain the blocker; do not repeat ineffective requests.
+Do not add a separate Codex self-review turn (`kind: "review"`) unless the user explicitly asks for one.
 
-## Explain to the user
+## Execution mechanics
 
-Apply [delivery.md](references/delivery.md). Use the user's language. Lead with the actual outcome, then how to use it and material limitations. Preserve failures and uncertainty. Expand technical detail when requested or needed for action. Do not paste worker logs, JSON, file lists or request identifiers into an ordinary reply. Never claim completion merely because the worker stopped or its own summary says success.
+- Never call `codex_delegate`/`codex_start` again for the same requirement. Every later round — feedback, permission change, implementation, self-review, rework — uses `codex_send` with the same `conversation_id`. Use `mode: "steer"` only during an active turn; sandbox and effort change only on `mode: "next"`.
+- Monitor with `codex_wait({ conversation_id, after: next_cursor, compact: true })`, passing each returned `next_cursor` as the next `after`. Give short progress updates when there is meaningful information.
+- After completion, read `codex_result` through every page with the same `report.report_id`; earlier messages can contain failures missing from the final sentence.
+- `waiting_approval`: inspect `pending_requests`; answer with `codex_respond` only within existing user authorization. Technical questions from Codex are Codex's to decide — tell it so; ask the user only about product decisions or authorization.
+- On `disconnected`/`unknown`, call `codex_recover` before anything else; never replay with a new `request_id`. Retries reuse the same `request_id` and arguments.
+- Use the local Codex model and reasoning settings unless the user asks otherwise; never silently pick a weaker model or lower effort.
+- Use host-managed background completion only when this host has demonstrated it can notify this conversation; otherwise keep bounded MCP monitoring in the active host turn.
+- Do not require the user to operate the technical panel. Open it with `codex_open` only when requested.
 
 ## Resume existing work
 
-Find existing conversations with `codex_history` and read with `codex_history_read`, including pagination and archived history when relevant. Avoid asking for identifiers the tools can discover. Use `codex_resume` only for an authorized continuation without another controlling client. Read saved requirements and review state before deciding what remains.
+Find existing conversations with `codex_history` and read with `codex_history_read`, including pagination and archived history when relevant. Use `codex_resume` only for an authorized continuation without another controlling client. Read the saved brief and review state before deciding what remains.

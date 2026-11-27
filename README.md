@@ -1,5 +1,32 @@
 # Antigravity Codex MCP
 
+> 本仓库基于 [AdmiralNagumo/antigravity-codex-mcp](https://github.com/AdmiralNagumo/antigravity-codex-mcp)（MIT License）定制，主要增强：
+> - **默认按需触发（Opt-in）**：日常问答、排错与常规开发默认由 Antigravity 自行完成；仅在明确要求（如“交给 Codex”、“讨论方案”、“协作开发”或显式调用 `codex-coordinator`）时才派发给 Codex。
+> - **职责隔离 + 方案设计阶段**：Antigravity 只负责需求、范围与行为验收，Codex 负责技术方案、实现与测试；新增只读 `brief.kind: "design"` 阶段（先出方案并确认，再同会话切换 `workspace-write` 实现）。
+> - **附带全局规则模板**：[templates/global-AGENTS.md](templates/global-AGENTS.md) 同时包含 Antigravity 默认编码工作规范与双 Agent 协作规范。
+
+## 一键安装（给 Antigravity Agent 的指引）
+
+把本仓库地址发给 Antigravity，让它按以下步骤完成安装（或手动依次执行）：
+
+1. **检查前置环境**：确认本机已安装 Node.js 22+ 与 Codex CLI，且已完成 `codex login`（可运行 `codex app-server --help`）。
+2. **克隆仓库到常驻目录**：
+   - macOS / Linux：`git clone https://github.com/RRoc95/antigravity-codex-mcp.git ~/.local/share/antigravity-codex-mcp`
+   - Windows：`git clone https://github.com/RRoc95/antigravity-codex-mcp.git D:/tools/antigravity-codex-mcp`
+3. **一次性写入 MCP 配置并安装 `codex-coordinator` Skill**：
+   - 先询问或确认用户希望授权 Codex 操作的项目根目录 `<PROJECT_ROOT>`（可传父目录覆盖多个项目，如 `~/projects`）。
+   - 执行安装脚本（会自动备份原有配置并将 `codex-coordinator` Skill 安装到 `~/.gemini/config/skills/codex-coordinator`）：
+     ```bash
+     node ~/.local/share/antigravity-codex-mcp/scripts/install.mjs --project <PROJECT_ROOT> --write
+     ```
+4. **配置全局 `AGENTS.md`**：
+   - 检查 `~/.gemini/AGENTS.md` 是否已存在；若存在，先备份原文件再与用户确认是合并还是替换；若不存在，直接将本仓库的 [templates/global-AGENTS.md](templates/global-AGENTS.md) 复制为 `~/.gemini/AGENTS.md`。
+5. **生效与验证**：
+   - 在 Antigravity 中刷新 MCP 连接与 Skills，然后**新开一个会话**；
+   - 可用“用 Codex 诊断一下连接”触发 `codex_diagnose` 验证桥接正常，或输入“讨论方案：……”进入双 Agent 协作流程。
+
+---
+
 你向 Antigravity 说需求，它负责理解和补全边界，指挥本机 Codex 实现，核对结果，再用你能理解的文字告诉你完成了什么、如何使用、还有什么限制。
 
 **日常只需要与 Antigravity 对话。** Codex 的技术对话面板是可选的：App 可使用原生 MCP Apps 侧栏，IDE 可安装仓库自带的 VSIX。界面与模型调用的工具操作同一份会话状态。
@@ -51,7 +78,7 @@ node D:/mcp/scripts/install.mjs --project D:/your-project --config C:/path/to/mc
 克隆到本机：
 
 ```powershell
-git clone https://github.com/AdmiralNagumo/antigravity-codex-mcp.git
+git clone https://github.com/RRoc95/antigravity-codex-mcp.git
 cd antigravity-codex-mcp
 node bin/bridge.mjs --help
 ```
@@ -178,7 +205,7 @@ node D:/mcp/bin/bridge.mjs stop --allow-root D:/your-project --state-dir D:/Code
 4. 遇到 `waiting_approval`，先检查 `pending_requests`，仅在用户授权范围内回复。
 5. `completed` 后完整读取 `codex_result`，检查修改与适当的验证结果，通过 `codex_review` 保存逐项依据；未满足目标就用同一个 conversation_id 调用 `codex_send`。核对完成后由 Anti 向用户解释。
 
-`brief.kind` 可为 `implementation` / `bugfix` / `research` / `review`。后两者强制只读。调研转为已授权实现时，用 `codex_send` 传更新后的实现 brief 与 `sandbox: workspace-write`；运行中不能通过 steer 修改权限。
+`brief.kind` 可为 `design` / `implementation` / `bugfix` / `research` / `review`，其中 `design` / `research` / `review` 强制只读。方案确认或调研转为已授权实现时，用 `codex_send` 传更新后的 `implementation` / `bugfix` brief 与 `sandbox: workspace-write`；运行中不能通过 steer 修改权限。
 
 派工和下一轮可以传 `reasoning_effort`，只接受当前模型目录实际公布的值，不固定枚举或静默降级。不指定时沿用本机配置；`codex_models` 返回当前目录。
 

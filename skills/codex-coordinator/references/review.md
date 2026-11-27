@@ -11,6 +11,8 @@
 
 Choose `accepted` only when all criteria are met with evidence beyond a self-report. Choose `needs_changes` for actionable gaps and send focused feedback in the same conversation. Choose `blocked` for missing access, resources or a consequential decision that cannot be resolved autonomously.
 
-Feedback should name the difference between actual and expected behavior, supporting evidence and the desired correction. Avoid generic "continue improving" prompts. Preserve the goal while allowing Codex to revise the technical approach.
+Antigravity accepts at the **behavior level**: does each acceptance criterion hold when the product is actually used or checked? Do not grade code style, architecture or technical choices — those belong to Codex.
+
+Feedback should name the difference between actual and expected behavior and the supporting evidence (steps, output, screenshot, failing check). Do not prescribe the fix or the files to change; Codex chooses the technical correction. Avoid generic "continue improving" prompts.
 
 After two reviews with no progress, stop repeating the same request. Investigate a different hypothesis and attach an updated brief, or report the concrete blocker. A review is a host-declared assessment, not a bridge guarantee that arbitrary product behavior is correct.

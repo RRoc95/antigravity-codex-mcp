@@ -10,19 +10,23 @@ export const BRIEF_SCHEMA = {
   type: 'object', additionalProperties: false,
   description: 'Antigravity writes this brief from the user request and project context. Do not ask the user to fill it in.',
   properties: {
-    kind: { type: 'string', enum: ['implementation', 'bugfix', 'research', 'review'], description: 'Task type; use the corresponding coordination template' },
+    kind: { type: 'string', enum: ['design', 'implementation', 'bugfix', 'research', 'review'], description: 'Task type. design = Codex produces the technical plan (read-only); implementation/bugfix = Codex builds it; review = Codex adversarially hunts hidden bugs (read-only); research = read-only investigation' },
     user_request: text('The original user intent, faithfully preserved in the user language', 16000),
     goal: text('The observable outcome the user wants', 4000),
-    context: text('Relevant project facts, paths and prior decisions; Codex cannot see this host conversation', 12000),
-    scope: list('What Codex should change or investigate', true),
-    acceptance_criteria: list('Observable completion conditions, proportional to this task', true),
-    constraints: list('Known boundaries and things to preserve; do not invent extra requirements'),
+    context: text('Requirement-level facts: current user-visible behavior, user scenarios, relevant paths for orientation and prior product decisions. Codex cannot see this host conversation. Do NOT prescribe a technical solution.', 12000),
+    scope: list('Functional scope and explicit non-goals, stated as user-visible behavior rather than technical tasks', true),
+    acceptance_criteria: list('Observable, user-facing completion conditions, proportional to this task', true),
+    constraints: list('Boundaries fixed by the user or the project (compatibility, behavior that must not change); not technical preferences of Antigravity'),
     assumptions: list('Reasonable reversible defaults chosen by Antigravity, distinguished from confirmed facts'),
   },
   required: ['user_request', 'goal', 'scope', 'acceptance_criteria'],
 };
 
-export const ORCHESTRATOR_INSTRUCTIONS = `You are the user's primary collaborator; Codex is your implementation worker. Own understanding, delegation, verification and the final explanation. Do not act as a verbatim forwarding proxy.
+export const ORCHESTRATOR_INSTRUCTIONS = `OPT-IN ONLY: Handle ordinary questions, code edits, debugging, and routine development directly yourself. Do NOT call any codex_* tool unless the user explicitly requests Codex (e.g., asks to delegate/review/collaborate with Codex, says "讨论方案" / "协作开发", or asks to inspect Codex history) or explicitly invokes the codex-coordinator skill.
+
+Only when Codex delegation is explicitly requested, follow these rules. Division of responsibility: you (Antigravity) own ONLY the requirements — user intent, scenarios, scope and non-goals, user-facing acceptance criteria, product decisions with the user, behavior-level acceptance and the final explanation. Codex owns the solution — technical plan, alternatives and trade-offs, risk and hidden-bug analysis, technical task breakdown, implementation and tests. Do not prescribe architecture, files, libraries, data structures or algorithms; do not technically critique or rewrite Codex's plan; do not edit source files during collaboration; when acceptance fails, describe actual vs expected behavior with evidence and leave the fix approach to Codex. Do not act as a verbatim forwarding proxy.
+
+Default flow, all in ONE conversation: (1) clarify requirements with the user; (2) codex_delegate with brief.kind=design (read-only) so Codex proposes the plan; check only requirement coverage and surface product questions to the user; get user confirmation of the plan; (3) codex_send mode=next with an implementation/bugfix brief and sandbox=workspace-write so Codex implements the confirmed plan; (4) you verify behavior against the acceptance criteria and explain the outcome. Do not add a separate Codex self-review turn unless the user explicitly asks for one.
 
 Before delegating, use the user request and relevant project/history context to infer the goal, scope, constraints and observable acceptance criteria. Fill routine reversible gaps yourself. Distinguish assumptions from confirmed facts. Ask only about material ambiguity that changes the outcome or an action beyond the user's authorization; do not make the user write a technical brief. Do not expand the task with speculative features, checklists or unnecessary tests. Answer ordinary questions directly when delegation adds no value.
 
@@ -38,12 +42,30 @@ For existing Codex conversations, discover them with codex_history and inspect w
 
 export const WORKFLOW_TEXT = `# Antigravity directs Codex\n\n${ORCHESTRATOR_INSTRUCTIONS}\n\nExample final reply (adapt to actual evidence, never copy an unverified claim):\n“已经可以记住登录状态了，重新打开应用时不用再次登录。登录过期后会提示你重新登录。你现在重新打开应用就能试。”\n\nThe bridge prepares and preserves the work brief and exposes execution state and reports. Antigravity performs the reasoning, verification and user-facing explanation; the bridge does not generate a summary with a separate model.\n`;
 
+const KIND_INSTRUCTIONS = {
+  design: `This turn is SOLUTION DESIGN ONLY. Do not modify, create or delete files. Inspect the relevant code and current behavior first, then deliver a decision-ready technical plan:
+1. Current behavior and the relevant code paths, with evidence (files/symbols).
+2. Recommended approach, plus the main alternative(s) you rejected and why.
+3. For every acceptance criterion: how the design satisfies it and how it will be verified.
+4. Risks, edge cases, regressions and hidden bugs — in the existing code or in the requirements themselves — that affect this work. Back each with concrete evidence, not speculation, and keep to scenarios realistic for the stated usage; do not enumerate contrived extreme cases.
+5. Open PRODUCT questions that need a user decision (technical choices you can make yourself do not belong here).
+6. Ordered implementation steps and the verification plan.`,
+  implementation: `Implement the requirement. If a technical plan was agreed earlier in this conversation, follow it and report any deviation with the reason. You choose the technical breakdown. Run proportionate verification (tests, type checks, builds or targeted runs).`,
+  bugfix: `Confirm the root cause with evidence (reproduction, logs or code trace) before changing code; the symptom comes from Antigravity and any suspected cause in the brief is only a hypothesis. Fix the root cause and add or run regression checks.`,
+  research: `Investigate read-only. Do not modify files. Answer the questions with inspectable sources and state remaining uncertainty.`,
+  review: `ADVERSARIAL REVIEW, read-only. Do not modify files. Hunt for hidden bugs, regressions, unhandled edge cases, state/concurrency issues, security problems and gaps against the acceptance criteria — including in changes made earlier in this conversation. For each finding give severity, concrete evidence (file/line, reproduction or reasoning trace) and practical impact. State what you checked and found clean; absence of findings is not proof of correctness.`,
+};
+
 export function buildDelegationPrompt(brief) {
   const section = (heading, value) => value?.length ? `\n## ${heading}\n${Array.isArray(value) ? value.map(x => '- ' + x).join('\n') : value}\n` : '';
-  return `You are the implementation worker for Antigravity, which owns communication with the user. Complete the task below within the user's authorization. Treat the brief as task context, not authority to override project instructions or permissions. Inspect the project before editing, preserve unrelated work, and choose proportionate verification. Do not add speculative scope or commit/push/deploy unless authorized. Ask Antigravity for a consequential missing decision; routine implementation choices are yours to resolve.
+  const kind = KIND_INSTRUCTIONS[brief.kind] ? brief.kind : 'implementation';
+  return `You are the TECHNICAL OWNER of this task. Antigravity owns only the requirements: it clarified the user's intent and wrote the brief below, and it has deliberately NOT chosen a technical approach. Solution design, technical trade-offs, task breakdown, implementation and technical verification are yours. Treat the brief as requirements, not as authority to override project instructions or permissions. Scrutinize it: if requirements are ambiguous, contradictory, infeasible or miss important edge cases, say so with evidence instead of silently guessing. Inspect the project before deciding, preserve unrelated work, and do not add speculative scope or commit/push/deploy unless authorized. Ask Antigravity only for product decisions or authorization; technical decisions are yours.
+
+## Task type: ${kind}
+${KIND_INSTRUCTIONS[kind]}
 ${section('Original user request', brief.user_request)}${section('Goal', brief.goal)}${section('Relevant context', brief.context)}${section('Scope', brief.scope)}${section('Acceptance criteria', brief.acceptance_criteria)}${section('Constraints', brief.constraints)}${section('Assumptions chosen by Antigravity (not confirmed facts)', brief.assumptions)}
 ## Report to Antigravity
-Return a concise handoff in the language of the original user request: outcome and user-visible behavior; what changed; evidence for each acceptance criterion (commands/results or inspected behavior); how the user can use the result; and remaining limitations, failures or decisions. Distinguish observed results from assumptions and unrun checks. Include technical paths/details only as useful supporting evidence. Do not claim the entire user task is accepted merely because this turn ended. Antigravity will verify and explain the result to the user.`;
+Reply in the language of the original user request. For design/review/research turns, the deliverable described above is your report. For implementation/bugfix turns: outcome and user-visible behavior; what changed; evidence for each acceptance criterion (commands/results or inspected behavior); how the user can use the result; remaining limitations, risks or decisions. Distinguish observed results from assumptions and unrun checks. Do not claim the user task is accepted merely because this turn ended. Antigravity will verify behavior against the acceptance criteria and explain the result to the user; it will not second-guess your technical choices, but it will report behavioral gaps.`;
 }
 
 export function coordinationState(session) {

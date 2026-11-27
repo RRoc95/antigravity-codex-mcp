@@ -213,7 +213,7 @@ test('orchestration guidance is available through MCP initialization, resources 
   send({id:5,method:'prompts/get',params:{name:'missing'}});
   await until(async()=>raw,x=>x.includes('"id":5'));input.end();await serving;
   const rows=raw.trim().split('\n').map(JSON.parse),response=id=>rows.find(x=>x.id===id);
-  assert.ok(response(0).result.capabilities.prompts);assert.match(response(0).result.instructions,/primary collaborator/);
+  assert.ok(response(0).result.capabilities.prompts);assert.match(response(0).result.instructions,/OPT-IN ONLY/);assert.match(response(0).result.instructions,/Codex owns the solution/);
   assert.ok(response(1).result.resources.some(x=>x.uri===WORKFLOW_URI));assert.equal(response(2).result.contents[0].mimeType,'text/markdown');
   assert.equal(response(3).result.prompts[0].name,WORKFLOW_PROMPT);assert.equal(response(4).result.messages[0].content.text,response(0).result.instructions);
   assert.equal(response(5).error.code,-32602);

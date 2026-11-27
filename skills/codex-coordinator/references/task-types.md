@@ -1,22 +1,23 @@
-# Task types and brief construction
+# Task types and requirements briefs
 
-Write the brief yourself. Keep it proportional; a typo fix needs a few concrete statements, not a design document. Do not fill templates with speculative requirements.
+Antigravity writes a **requirements-only** brief. Keep it proportional; a typo fix needs a few concrete statements, not a design document. Do not fill templates with speculative requirements, and do not prescribe the technical solution — that belongs to Codex.
 
-| Kind | Include | Observable acceptance |
-| --- | --- | --- |
-| implementation | Desired behavior, context, relevant scope, compatibility constraints | The requested behavior works and important existing behavior remains |
-| bugfix | Symptom, expected behavior, reproduction if known, suspected cause labelled as hypothesis | The reproduction is resolved and relevant regression evidence supports the fix |
-| research | Specific questions, relevant area, required evidence, read-only boundary | Questions are answered with inspectable sources and uncertainties |
-| review | Target change/behavior, review focus, read-only boundary | Findings identify evidence and practical impact; absence of findings retains uncertainty |
+| Kind | Sandbox | Antigravity includes | Codex delivers |
+| --- | --- | --- | --- |
+| design | read-only (forced) | User goal, scenarios, functional scope and non-goals, acceptance criteria, fixed constraints | Technical plan, rejected alternatives, criterion-by-criterion coverage and verification, risks/hidden bugs with evidence, open product questions, implementation steps |
+| implementation | workspace-write | Same requirements plus the user's product decisions; reference the plan confirmed in this conversation | Implemented change and verification evidence |
+| bugfix | workspace-write | Symptom, expected behavior, reproduction if known; any suspected cause labelled as a hypothesis | Root cause with evidence, fix, regression checks |
+| review | read-only (forced) | Only when the user explicitly asks Codex to review: what to review and the acceptance criteria | Findings with severity, evidence and impact; what was checked and found clean |
+| research | read-only (forced) | Specific questions, relevant area, required evidence | Answers with inspectable sources and remaining uncertainty |
 
-Use brief fields `kind`, `user_request`, `goal`, `context`, `scope`, `acceptance_criteria`, `constraints` and `assumptions`. Only the original request, goal, scope and criteria are mandatory. Do not ask the user to supply parameter names.
+Brief fields: `kind`, `user_request`, `goal`, `context`, `scope`, `acceptance_criteria`, `constraints`, `assumptions`. Only the original request, goal, scope and criteria are mandatory. Never ask the user to supply parameter names.
 
-For "关闭应用再打开不要每次都让我登录", a relevant criterion is restoring still-valid login state after restart. Preserve logout and credential expiry. Do not silently lengthen authentication validity or introduce a new login provider.
+Write `scope` and `acceptance_criteria` as user-visible behavior ("重新打开应用后保持仍有效的登录状态"), not technical tasks ("在 auth.ts 中缓存 token"). Put behavior that must not change into `constraints` ("主动退出后仍需重新登录；不延长登录有效期").
 
-For "把登录弄方便一点" with no other context, first inspect the existing flow. Ask one focused question only if materially different interpretations remain. If a reversible default is reasonable, state it briefly and proceed.
+For "把登录弄方便一点" with no other context, first look at the existing flow to understand current behavior. Ask one focused product question only if materially different interpretations remain. If a reversible default is reasonable, state it under `assumptions` and proceed.
 
-Do not require Git initialization, an initial commit or a clean checkout for every task. Preserve existing changes; use available diffs, file inspection and focused behavior checks. Never stage or commit unrelated files to manufacture a baseline.
+Do not require Git initialization, an initial commit or a clean checkout for every task. Preserve existing changes; never stage or commit unrelated files to manufacture a baseline.
 
-Use local model/effort defaults unless the user specifies otherwise. Discover explicit selections from `codex_models`, including advertised reasoning levels; do not substitute a weaker model or lower effort without explanation.
+Use local model/effort defaults unless the user specifies otherwise. Discover explicit selections from `codex_models`; do not substitute a weaker model or lower effort without explanation.
 
-When an authorized task moves from read-only investigation to implementation, continue the same conversation with an updated implementation brief and `codex_send` `sandbox: workspace-write` on a next turn. Change permissions only within existing user authorization. Never promote permissions through a running turn's steering request.
+Phase transitions stay in the same conversation: design → implementation uses `codex_send` `mode: "next"` with an updated `implementation`/`bugfix` brief and `sandbox: "workspace-write"`. Do not add a self-review turn unless the user explicitly asks for one. Change permissions only within existing user authorization, and never through a running turn's steering request.
