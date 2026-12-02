@@ -310,4 +310,75 @@ test('research is read-only and reasoning effort follows the live model catalog 
   assert.equal(next.thread_id,s.thread_id);
   await until(()=>b.call('codex_read',{conversation_id:s.conversation_id}),x=>x.status==='completed');
   assert.equal(await fs.readFile(path.join(b.cwd,'fixture.txt'),'utf8'),'created by fixture');
+  const promoted=await b.manager.client.request('thread/read',{threadId:s.thread_id,includeTurns:true});
+  assert.equal(promoted.thread.resumeCount,1);assert.deepEqual(promoted.thread.resumedModels,['fixture-model']);
+});
+
+test('design keeps workspace-write without thread/resume, blocks file-change approval, and sends delta brief into implementation',async t=>{
+  const b=await setup(t);
+  const designBrief={kind:'design',user_request:'帮我创建一个文件',goal:'CREATE the requested file',context:'Unchanged long context block',scope:['Create fixture.txt'],acceptance_criteria:['The requested text file exists'],constraints:['Keep unrelated files intact']};
+  const s=await b.call('codex_delegate',{cwd:b.cwd,brief:{...designBrief,context:'FILE_APPROVE Unchanged long context block'},request_id:'design-1'});
+  const doneDesign=await until(()=>b.call('codex_read',{conversation_id:s.conversation_id}),x=>x.status==='completed');
+  assert.match(doneDesign.messages.at(-1).text,/declined/);
+  assert.ok(doneDesign.events.some(e=>e.type==='design_write_blocked'));
+  await assert.rejects(fs.access(path.join(b.cwd,'fixture.txt')));
+  const {thread:afterDesign}=await b.manager.client.request('thread/read',{threadId:s.thread_id,includeTurns:true});
+  assert.equal(afterDesign.sandbox,'workspace-write');assert.equal(afterDesign.resumeCount,0);
+  const implBrief={...designBrief,kind:'implementation',context:'FILE_APPROVE Unchanged long context block',assumptions:['Confirmed plan in thread']};
+  const implArgs={conversation_id:s.conversation_id,brief:implBrief,prompt:'Implement the confirmed plan',request_id:'impl-1'};
+  await b.call('codex_send',{...implArgs,brief:{...implBrief,context:'Unchanged long context block'}});
+  await until(()=>b.call('codex_read',{conversation_id:s.conversation_id}),x=>x.status==='completed');
+  assert.equal(await fs.readFile(path.join(b.cwd,'fixture.txt'),'utf8'),'created by fixture');
+  const {thread:afterImpl}=await b.manager.client.request('thread/read',{threadId:s.thread_id,includeTurns:true});
+  assert.equal(afterImpl.resumeCount,0,'design -> implementation must not call thread/resume');
+  const sentText=afterImpl.turns[1].items[0].content[0].text;
+  assert.match(sentText,/Phase transition: design -> implementation/);
+  assert.match(sentText,/Confirmed plan in thread/);
+  assert.doesNotMatch(sentText,/You are the TECHNICAL OWNER/);
+  assert.doesNotMatch(sentText,/Keep unrelated files intact/);
+  assert.equal((await b.call('codex_result',{conversation_id:s.conversation_id})).brief.kind,'implementation');
+});
+
+test('token usage notifications expose per-turn and thread cache hit rates across reloads',async t=>{
+  const b=await setup(t),s=await b.call('codex_start',{cwd:b.cwd,prompt:'WAIT',request_id:'usage-1'});
+  const session=b.manager.get(s.conversation_id),turnId=session.turnId;
+  b.manager.notification({method:'thread/tokenUsage/updated',params:{threadId:s.thread_id,turnId,tokenUsage:{
+    total:{totalTokens:20100,inputTokens:20000,cachedInputTokens:10000,outputTokens:100},
+    last:{totalTokens:20100,inputTokens:20000,cachedInputTokens:10000,outputTokens:100},
+    modelContextWindow:500000}}});
+  // Duplicate notification with same totals must not double-count calls.
+  b.manager.notification({method:'thread/tokenUsage/updated',params:{threadId:s.thread_id,turnId,tokenUsage:{
+    total:{totalTokens:20100,inputTokens:20000,cachedInputTokens:10000,outputTokens:100},
+    last:{totalTokens:20100,inputTokens:20000,cachedInputTokens:10000,outputTokens:100},
+    modelContextWindow:500000}}});
+  b.manager.notification({method:'thread/tokenUsage/updated',params:{threadId:s.thread_id,turnId,tokenUsage:{
+    total:{totalTokens:50300,inputTokens:50000,cachedInputTokens:39000,outputTokens:300},
+    last:{totalTokens:30200,inputTokens:30000,cachedInputTokens:29000,outputTokens:200},
+    modelContextWindow:500000}}});
+  const res1=await b.call('codex_result',{conversation_id:s.conversation_id});
+  assert.equal(res1.usage.turn.calls,2);
+  assert.equal(res1.usage.turn.first_call_cache_hit_rate,50);
+  assert.equal(res1.usage.turn.cache_hit_rate,78);
+  assert.equal(res1.usage.turn.idle_seconds_before_turn,null);
+  assert.equal(res1.usage.thread_total.cache_hit_rate,78);
+  assert.equal(res1.usage.model_context_window,500000);
+  await b.call('codex_cancel',{conversation_id:s.conversation_id});
+  await until(()=>b.call('codex_read',{conversation_id:s.conversation_id}),x=>x.status==='cancelled');
+  await b.call('codex_send',{conversation_id:s.conversation_id,prompt:'WAIT',request_id:'usage-2'});
+  const turn2=b.manager.get(s.conversation_id).turnId;
+  b.manager.notification({method:'thread/tokenUsage/updated',params:{threadId:s.thread_id,turnId:turn2,tokenUsage:{
+    total:{totalTokens:110500,inputTokens:110000,cachedInputTokens:98000,outputTokens:500},
+    last:{totalTokens:60200,inputTokens:60000,cachedInputTokens:59000,outputTokens:200},
+    modelContextWindow:500000}}});
+  const res2=await b.call('codex_result',{conversation_id:s.conversation_id});
+  assert.equal(res2.usage.turn.calls,1);
+  assert.equal(res2.usage.turn.input_tokens,60000);
+  assert.equal(res2.usage.turn.cached_input_tokens,59000);
+  assert.equal(res2.usage.turn.first_call_cache_hit_rate,98.3);
+  assert.equal(res2.usage.turn.cache_hit_rate,98.3);
+  assert.equal(typeof res2.usage.turn.idle_seconds_before_turn,'number');
+  assert.equal(res2.usage.thread_total.cache_hit_rate,89.1);
+  await b.manager.save();
+  const restored=new Manager(b.config,new EventEmitter());await restored.load();
+  assert.deepEqual(restored.result({conversation_id:s.conversation_id}).usage,res2.usage);
 });

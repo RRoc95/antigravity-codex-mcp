@@ -25,7 +25,7 @@ for await(const line of createInterface({input:process.stdin})){
   if(m.method==='initialized'){initialized=true;continue;}
   if(!initialized){send({id:m.id,error:{code:-32000,message:'Not initialized'}});continue;}
   if(m.method==='model/list'){reply(m.id,{data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture',supportedReasoningEfforts:[{reasoningEffort:'high'},{reasoningEffort:'future-level'}]}]});continue;}
-  if(m.method==='thread/start'){const t={id:'thread-'+(++n),cwd:p.cwd,sandbox:p.sandbox,turns:[]};threads.set(t.id,t);await persist();reply(m.id,{thread:t,model:'fixture-model'});continue;}
+  if(m.method==='thread/start'){const t={id:'thread-'+(++n),cwd:p.cwd,sandbox:p.sandbox,model:p.model||'fixture-model',resumeCount:0,resumedModels:[],turns:[]};threads.set(t.id,t);await persist();reply(m.id,{thread:t,model:t.model});continue;}
   if(m.method==='thread/list'){
     const sources=p.sourceKinds?.length?p.sourceKinds:['cli','vscode','appServer'];
     const data=[...threads.values()].filter(t=>Boolean(t.archived)===Boolean(p.archived)&&sources.includes(t.source)&&
@@ -37,7 +37,7 @@ for await(const line of createInterface({input:process.stdin})){
   }
   const t=threads.get(p.threadId);
   if(!t){send({id:m.id,error:{code:-32000,message:'Thread not found'}});continue;}
-  if(['thread/read','thread/resume'].includes(m.method)){if(m.method==='thread/resume'&&p.sandbox){t.sandbox=p.sandbox;await persist();}reply(m.id,{thread:t});continue;}
+  if(['thread/read','thread/resume'].includes(m.method)){if(m.method==='thread/resume'){t.resumeCount=(t.resumeCount||0)+1;if(p.sandbox)t.sandbox=p.sandbox;if(p.model){t.model=p.model;t.resumedModels=[...(t.resumedModels||[]),p.model];}await persist();}reply(m.id,{thread:t});continue;}
   if(m.method==='turn/interrupt'){clearTimeout(t.timer);if(t.turns.at(-1))t.turns.at(-1).status='interrupted';await persist();reply(m.id,{});notify('turn/completed',{threadId:t.id,turn:{id:t.turnId,status:'interrupted'}});continue;}
   if(m.method==='turn/steer'){reply(m.id,{turnId:t.turnId});continue;}
   if(m.method==='turn/start'){
@@ -54,6 +54,7 @@ for await(const line of createInterface({input:process.stdin})){
       notify('item/completed',{threadId:t.id,turnId,item});notify('turn/completed',{threadId:t.id,turn:{id:turnId,status:text==='FAIL'?'failed':'completed',...(text==='FAIL'?{error:{message:'Fixture failure'}}:{})}});
     };
     if(text==='APPROVE'){const id=100+n;approvals.set(id,done);setTimeout(()=>send({id,method:'item/commandExecution/requestApproval',params:{threadId:t.id,turnId,itemId:'cmd',command:'echo test',cwd:t.cwd}}),10);}
+    else if(text.includes('FILE_APPROVE')){const id=100+n;approvals.set(id,done);setTimeout(()=>send({id,method:'item/fileChange/requestApproval',params:{threadId:t.id,turnId,itemId:'fc',changes:[{path:'fixture.txt',kind:'add'}]}}),10);}
     else if(text!=='WAIT')t.timer=setTimeout(()=>done(),45);
     continue;
   }

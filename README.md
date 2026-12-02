@@ -2,7 +2,8 @@
 
 > 本仓库基于 [AdmiralNagumo/antigravity-codex-mcp](https://github.com/AdmiralNagumo/antigravity-codex-mcp)（MIT License）定制，主要增强：
 > - **默认按需触发（Opt-in）**：日常问答、排错与常规开发默认由 Antigravity 自行完成；仅在明确要求（如“交给 Codex”、“讨论方案”、“协作开发”或显式调用 `codex-coordinator`）时才派发给 Codex。
-> - **职责隔离 + 方案设计阶段**：Antigravity 只负责需求、范围与行为验收，Codex 负责技术方案、实现与测试；新增只读 `brief.kind: "design"` 阶段（先出方案并确认，再同会话切换 `workspace-write` 实现）。
+> - **职责隔离 + 方案设计阶段**：Antigravity 只负责需求、范围与行为验收，Codex 负责技术方案、实现与测试；新增 `brief.kind: "design"` 阶段（先出方案并确认，再同会话进入实现）。
+> - **Prompt 缓存友好优化**：`design` 阶段默认保持 `workspace-write` 沙箱（由设计指令 + 桥接拦截文件修改审批保证不改码），从方案进入实现不触发 `thread/resume` 切沙箱；同会话更新 `brief` 时仅发送增量变更；断连恢复补传 `model`；`codex_result` / `codex_read` 直接返回本轮与累计 `usage` 缓存命中率指标。
 > - **附带全局规则模板**：[templates/global-AGENTS.md](templates/global-AGENTS.md) 同时包含 Antigravity 默认编码工作规范与双 Agent 协作规范。
 
 ## 一键安装（给 Antigravity Agent 的指引）
@@ -205,7 +206,7 @@ node D:/mcp/bin/bridge.mjs stop --allow-root D:/your-project --state-dir D:/Code
 4. 遇到 `waiting_approval`，先检查 `pending_requests`，仅在用户授权范围内回复。
 5. `completed` 后完整读取 `codex_result`，检查修改与适当的验证结果，通过 `codex_review` 保存逐项依据；未满足目标就用同一个 conversation_id 调用 `codex_send`。核对完成后由 Anti 向用户解释。
 
-`brief.kind` 可为 `design` / `implementation` / `bugfix` / `research` / `review`，其中 `design` / `research` / `review` 强制只读。方案确认或调研转为已授权实现时，用 `codex_send` 传更新后的 `implementation` / `bugfix` brief 与 `sandbox: workspace-write`；运行中不能通过 steer 修改权限。
+`brief.kind` 可为 `design` / `implementation` / `bugfix` / `research` / `review`。其中 `research` / `review` 强制 `read-only` 沙箱；`design` 默认保持 `workspace-write` 沙箱（由指令与桥接层文件修改审批拦截保证只出方案不改码），以便确认方案后直接同会话切入 `implementation` 而不触发 `thread/resume` 重建缓存，且同会话更新 `brief` 时仅向 Codex 发送增量变更。调研转为已授权实现时，用 `codex_send` 传更新后的 `implementation` / `bugfix` brief 与 `sandbox: workspace-write`；运行中不能通过 steer 修改权限。
 
 派工和下一轮可以传 `reasoning_effort`，只接受当前模型目录实际公布的值，不固定枚举或静默降级。不指定时沿用本机配置；`codex_models` 返回当前目录。
 

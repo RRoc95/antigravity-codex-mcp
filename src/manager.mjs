@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { allowedDirectory } from './config.mjs';
-import { coordinationState } from './orchestration.mjs';
+import { coordinationState, buildFollowUpPrompt } from './orchestration.mjs';
 import { resultPage, resultSnapshot, observedEvidence } from './results.mjs';
 import { updateBrief, recordReview } from './tasks.mjs';
 
@@ -23,6 +23,37 @@ function bounded(items, budget, latest = false) {
     size += bytes; output.push(item);
   }
   return latest ? output.reverse() : output;
+}
+function pct(cached, input) {
+  return input > 0 ? Math.round((cached / input) * 1000) / 10 : null;
+}
+function usageSummary(s) {
+  const u = s.usage;
+  if (!u?.total) return null;
+  const tot = u.total, t = u.turn;
+  const turnInput = t ? Math.max(0, (t.latestTotal?.inputTokens || 0) - (t.baseline?.inputTokens || 0)) : 0;
+  const turnCached = t ? Math.max(0, (t.latestTotal?.cachedInputTokens || 0) - (t.baseline?.cachedInputTokens || 0)) : 0;
+  const turnOutput = t ? Math.max(0, (t.latestTotal?.outputTokens || 0) - (t.baseline?.outputTokens || 0)) : 0;
+  return {
+    ...(t ? {
+      turn: {
+        calls: t.calls || 0,
+        input_tokens: turnInput,
+        cached_input_tokens: turnCached,
+        output_tokens: turnOutput,
+        cache_hit_rate: pct(turnCached, turnInput),
+        first_call_cache_hit_rate: t.firstCall ? pct(t.firstCall.cachedInputTokens, t.firstCall.inputTokens) : null,
+        idle_seconds_before_turn: t.idleSeconds ?? null,
+      },
+    } : {}),
+    thread_total: {
+      input_tokens: tot.inputTokens || 0,
+      cached_input_tokens: tot.cachedInputTokens || 0,
+      output_tokens: tot.outputTokens || 0,
+      cache_hit_rate: pct(tot.cachedInputTokens || 0, tot.inputTokens || 0),
+    },
+    ...(u.modelContextWindow != null ? { model_context_window: u.modelContextWindow } : {}),
+  };
 }
 export class Manager {
   constructor(config, client) {
@@ -246,6 +277,10 @@ export class Manager {
     s.error = null;
     s.turnId = null;
     s.resultStartId = randomUUID();
+    const baseline = s.usage?.total ? { ...s.usage.total } : { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    const idleSeconds = s.lastTurnCompletedAt ? Math.max(0, Math.round((Date.now() - Date.parse(s.lastTurnCompletedAt)) / 1000)) : null;
+    s.usage = { total: s.usage?.total || null, last: s.usage?.last || null, modelContextWindow: s.usage?.modelContextWindow ?? null,
+      turn: { baseline, latestTotal: { ...baseline }, calls: 0, firstCall: null, idleSeconds, lastKey: null } };
     s.messages.push({ id: s.resultStartId, role: 'user', text: prompt, at: new Date().toISOString() });
     this.event(s, 'user_message', { text: prompt });
     // Persist intent before sending a mutation. On a timeout its result is
@@ -271,7 +306,7 @@ export class Manager {
         await this.inspectRecovery(s);
         if (s.status === 'unknown') throw new Error(s.error);
       }
-      const result = await this.client.request('thread/resume', { threadId: s.threadId, cwd: s.cwd, approvalPolicy: 'on-request', sandbox: s.sandbox || 'workspace-write' });
+      const result = await this.client.request('thread/resume', { threadId: s.threadId, cwd: s.cwd, approvalPolicy: 'on-request', sandbox: s.sandbox || 'workspace-write', ...(s.model ? { model: s.model } : {}) });
       s.loaded = true;
       this.hydrate(s, result.thread);
     }
@@ -333,32 +368,34 @@ export class Manager {
       await this.validateEffort(s.model, args.reasoning_effort);
       if (args.mode === 'steer') {
         if (s.status !== 'running' || !s.turnId) throw new Error('Steer requires a running turn');
+        const prompt = args.brief ? buildFollowUpPrompt(s.brief, args.brief, args.prompt) : args.prompt;
         this.recordIntent(s, 'send', args);
         await this.save();
         try {
-          await this.client.request('turn/steer', { threadId: s.threadId, expectedTurnId: s.turnId, input: [{ type: 'text', text: args.prompt }] });
+          await this.client.request('turn/steer', { threadId: s.threadId, expectedTurnId: s.turnId, input: [{ type: 'text', text: prompt }] });
         } catch (error) {
           if (error.uncertain) { s.status = 'unknown'; s.error = error.message; await this.save(); }
           throw error;
         }
         if (args.brief) updateBrief(s, args.brief);
-        s.messages.push({ id: randomUUID(), role: 'user', text: args.prompt, at: new Date().toISOString(), steering: true });
-        this.event(s, 'steered', { text: args.prompt });
+        s.messages.push({ id: randomUUID(), role: 'user', text: prompt, at: new Date().toISOString(), steering: true });
+        this.event(s, 'steered', { text: prompt });
       } else {
         if (active.has(s.status)) throw new Error('Conversation is active. Use mode=steer, wait, or cancel; do not submit a duplicate turn.');
         this.checkWorkspace(s.cwd, s.id);
         if ((s.task?.no_progress_rounds || 0) >= 2 && (!args.brief || fingerprint(args.brief) === fingerprint(s.brief))) throw new Error('Two reviews found no progress. Reconsider the approach and provide an updated brief, or explain the blocker instead of repeating the same task.');
         const brief = args.brief || s.brief;
-        if (['design','research','review'].includes(brief?.kind) && (args.sandbox || s.sandbox) !== 'read-only') throw new Error('Design/research/review continuation requires read-only sandbox');
+        if (['research', 'review'].includes(brief?.kind) && (args.sandbox || s.sandbox) !== 'read-only') throw new Error('Research/review continuation requires read-only sandbox');
         if (args.sandbox && args.sandbox !== s.sandbox) {
-          await this.client.request('thread/resume', { threadId: s.threadId, cwd: s.cwd, sandbox: args.sandbox, approvalPolicy: 'on-request' });
+          await this.client.request('thread/resume', { threadId: s.threadId, cwd: s.cwd, sandbox: args.sandbox, approvalPolicy: 'on-request', ...(s.model ? { model: s.model } : {}) });
           s.sandbox = args.sandbox;
         }
+        const prompt = args.brief ? buildFollowUpPrompt(s.brief, args.brief, args.prompt) : args.prompt;
         if (args.brief) updateBrief(s, args.brief);
         if (args.reasoning_effort) s.reasoningEffort = args.reasoning_effort;
         this.recordIntent(s, 'send', args);
         await this.save();
-        await this.turn(s, args.prompt);
+        await this.turn(s, prompt);
       }
       await this.save();
       return this.summary(s);
@@ -411,13 +448,14 @@ export class Manager {
     const events = bounded(s.events.filter(e => e.cursor > after).slice(0, 100), 100000);
     const oldest = s.events[0]?.cursor ?? 0;
     return { ...this.summary(s), messages: bounded(s.messages.slice(-150), 180000, true), events,
+      usage: usageSummary(s),
       next_cursor: events.at(-1)?.cursor ?? after, has_more: events.length > 0 && events.at(-1).cursor < s.cursor,
       truncated: after > 0 && after < oldest - 1 };
   }
   result(args) {
     const s = this.get(args.conversation_id);
     return { ...this.summary(s), brief: s.brief || null,
-      report: resultPage(s, args), evidence: resultSnapshot(s).evidence,
+      report: resultPage(s, args), evidence: resultSnapshot(s).evidence, usage: usageSummary(s),
       verification: { source: 'codex_self_report', independently_verified: false,
         instruction: 'Antigravity must assess the saved acceptance criteria against evidence, correct gaps in this conversation, then explain the outcome in the user language.' } };
   }
@@ -472,6 +510,11 @@ export class Manager {
       this.client.respond(msg.id, null, { code: -32601, message: `Bridge does not support server request ${msg.method}` });
       return;
     }
+    if (s.brief?.kind === 'design' && msg.method === 'item/fileChange/requestApproval') {
+      this.client.respond(msg.id, { decision: 'decline' });
+      this.event(s, 'design_write_blocked', { method: msg.method, params: msg.params });
+      return;
+    }
     const id = randomUUID();
     const request = { request_id: id, method: msg.method, params: msg.params };
     this.requests.set(id, { ...msg, sessionId: s.id });
@@ -492,8 +535,35 @@ export class Manager {
       s.turnId = p.turn?.id || s.turnId;
       s.status = p.turn?.status === 'interrupted' ? 'cancelled' : p.turn?.status === 'failed' ? 'failed' : 'completed';
       s.error = p.turn?.error?.message || null;
+      s.lastTurnCompletedAt = new Date().toISOString();
       for (const req of s.pendingRequests) this.requests.delete(req.request_id);
       s.pendingRequests = [];
+    } else if (msg.method === 'thread/tokenUsage/updated') {
+      const total = p.tokenUsage?.total, last = p.tokenUsage?.last;
+      if (total) {
+        s.usage ??= { total: null, last: null, modelContextWindow: null, turn: null };
+        if (!s.usage.turn) {
+          const base = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          s.usage.turn = { baseline: base, latestTotal: { ...base }, calls: 0, firstCall: null, idleSeconds: null, lastKey: null };
+        }
+        const tot = { inputTokens: total.inputTokens || 0, cachedInputTokens: total.cachedInputTokens || 0,
+          outputTokens: total.outputTokens || 0, totalTokens: total.totalTokens || 0 };
+        const key = `${tot.inputTokens}:${tot.cachedInputTokens}:${tot.outputTokens}`;
+        if (key !== s.usage.turn.lastKey) {
+          s.usage.turn.lastKey = key;
+          s.usage.turn.calls++;
+          if (!s.usage.turn.firstCall && last) {
+            s.usage.turn.firstCall = { inputTokens: last.inputTokens || 0, cachedInputTokens: last.cachedInputTokens || 0 };
+          }
+        }
+        s.usage.total = tot;
+        if (last) {
+          s.usage.last = { inputTokens: last.inputTokens || 0, cachedInputTokens: last.cachedInputTokens || 0,
+            outputTokens: last.outputTokens || 0, totalTokens: last.totalTokens || 0 };
+        }
+        s.usage.turn.latestTotal = { ...tot };
+        if (p.tokenUsage?.modelContextWindow != null) s.usage.modelContextWindow = p.tokenUsage.modelContextWindow;
+      }
     } else if (msg.method === 'error') {
       s.error = p.error?.message || p.message || 'Codex error';
     }

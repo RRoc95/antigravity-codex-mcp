@@ -10,7 +10,7 @@ export const BRIEF_SCHEMA = {
   type: 'object', additionalProperties: false,
   description: 'Antigravity writes this brief from the user request and project context. Do not ask the user to fill it in.',
   properties: {
-    kind: { type: 'string', enum: ['design', 'implementation', 'bugfix', 'research', 'review'], description: 'Task type. design = Codex produces the technical plan (read-only); implementation/bugfix = Codex builds it; review = Codex adversarially hunts hidden bugs (read-only); research = read-only investigation' },
+    kind: { type: 'string', enum: ['design', 'implementation', 'bugfix', 'research', 'review'], description: 'Task type. design = Codex produces the technical plan (keeps workspace-write sandbox for prompt cache stability; read-only enforced by instructions and bridge file-change guard); implementation/bugfix = Codex builds it; review = Codex adversarially hunts hidden bugs (read-only); research = read-only investigation' },
     user_request: text('The original user intent, faithfully preserved in the user language', 16000),
     goal: text('The observable outcome the user wants', 4000),
     context: text('Requirement-level facts: current user-visible behavior, user scenarios, relevant paths for orientation and prior product decisions. Codex cannot see this host conversation. Do NOT prescribe a technical solution.', 12000),
@@ -26,7 +26,7 @@ export const ORCHESTRATOR_INSTRUCTIONS = `OPT-IN ONLY: Handle ordinary questions
 
 Only when Codex delegation is explicitly requested, follow these rules. Division of responsibility: you (Antigravity) own ONLY the requirements — user intent, scenarios, scope and non-goals, user-facing acceptance criteria, product decisions with the user, behavior-level acceptance and the final explanation. Codex owns the solution — technical plan, alternatives and trade-offs, risk and hidden-bug analysis, technical task breakdown, implementation and tests. Do not prescribe architecture, files, libraries, data structures or algorithms; do not technically critique or rewrite Codex's plan; do not edit source files during collaboration; when acceptance fails, describe actual vs expected behavior with evidence and leave the fix approach to Codex. Do not act as a verbatim forwarding proxy.
 
-Default flow, all in ONE conversation: (1) clarify requirements with the user; (2) codex_delegate with brief.kind=design (read-only) so Codex proposes the plan; check only requirement coverage and surface product questions to the user; get user confirmation of the plan; (3) codex_send mode=next with an implementation/bugfix brief and sandbox=workspace-write so Codex implements the confirmed plan; (4) you verify behavior against the acceptance criteria and explain the outcome. Do not add a separate Codex self-review turn unless the user explicitly asks for one.
+Default flow, all in ONE conversation: (1) clarify requirements with the user; (2) codex_delegate with brief.kind=design so Codex proposes the plan without modifying files (keeps workspace-write sandbox so transitioning to implementation avoids thread/resume and preserves prompt cache; bridge blocks file-change approvals during design); check only requirement coverage and surface product questions to the user; get user confirmation of the plan (confirm promptly to stay within prompt cache TTL; skip a separate design turn for small, unambiguous tasks); (3) codex_send mode=next on the same conversation with an updated implementation/bugfix brief (the bridge sends only brief deltas to preserve cache) so Codex implements the confirmed plan; (4) you verify behavior against the acceptance criteria and explain the outcome. Do not add a separate Codex self-review turn unless the user explicitly asks for one.
 
 Before delegating, use the user request and relevant project/history context to infer the goal, scope, constraints and observable acceptance criteria. Fill routine reversible gaps yourself. Distinguish assumptions from confirmed facts. Ask only about material ambiguity that changes the outcome or an action beyond the user's authorization; do not make the user write a technical brief. Do not expand the task with speculative features, checklists or unnecessary tests. Answer ordinary questions directly when delegation adds no value.
 
@@ -66,6 +66,41 @@ ${KIND_INSTRUCTIONS[kind]}
 ${section('Original user request', brief.user_request)}${section('Goal', brief.goal)}${section('Relevant context', brief.context)}${section('Scope', brief.scope)}${section('Acceptance criteria', brief.acceptance_criteria)}${section('Constraints', brief.constraints)}${section('Assumptions chosen by Antigravity (not confirmed facts)', brief.assumptions)}
 ## Report to Antigravity
 Reply in the language of the original user request. For design/review/research turns, the deliverable described above is your report. For implementation/bugfix turns: outcome and user-visible behavior; what changed; evidence for each acceptance criterion (commands/results or inspected behavior); how the user can use the result; remaining limitations, risks or decisions. Distinguish observed results from assumptions and unrun checks. Do not claim the user task is accepted merely because this turn ended. Antigravity will verify behavior against the acceptance criteria and explain the result to the user; it will not second-guess your technical choices, but it will report behavioral gaps.`;
+}
+
+const BRIEF_FIELDS = [
+  ['user_request', 'Updated user request'],
+  ['goal', 'Updated goal'],
+  ['context', 'Updated context'],
+  ['scope', 'Updated scope'],
+  ['acceptance_criteria', 'Updated acceptance criteria'],
+  ['constraints', 'Updated constraints'],
+  ['assumptions', 'Updated assumptions (not confirmed facts)'],
+];
+
+export function buildFollowUpPrompt(previousBrief, nextBrief, followUpPrompt) {
+  if (!previousBrief) return buildDelegationPrompt(nextBrief) + '\n\n## Follow-up instruction\n' + followUpPrompt;
+  const parts = [];
+  const prevKind = KIND_INSTRUCTIONS[previousBrief.kind] ? previousBrief.kind : 'implementation';
+  const nextKind = KIND_INSTRUCTIONS[nextBrief.kind] ? nextBrief.kind : 'implementation';
+  const changed = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+  if (prevKind !== nextKind) {
+    parts.push(`## Phase transition: ${prevKind} -> ${nextKind}\n${KIND_INSTRUCTIONS[nextKind]}`);
+    if (!changed(previousBrief.goal, nextBrief.goal) && nextBrief.goal) parts.push(`Goal: ${nextBrief.goal}`);
+  }
+  for (const [key, heading] of BRIEF_FIELDS) {
+    if (!changed(previousBrief[key], nextBrief[key])) continue;
+    const value = nextBrief[key];
+    if (Array.isArray(value)) {
+      parts.push(value.length ? `## ${heading}\n${value.map(x => '- ' + x).join('\n')}` : `## ${heading}\n(cleared)`);
+    } else if (value) {
+      parts.push(`## ${heading}\n${value}`);
+    } else {
+      parts.push(`## ${heading}\n(cleared)`);
+    }
+  }
+  parts.push(`## Follow-up instruction\n${followUpPrompt}`);
+  return parts.join('\n\n');
 }
 
 export function coordinationState(session) {

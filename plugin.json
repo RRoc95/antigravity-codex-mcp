@@ -1,6 +1,6 @@
 {
   "name": "antigravity-codex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Let Antigravity interpret your request, direct Codex, verify the result and explain it in plain language.",
   "author": { "name": "AdmiralNagumo" },
   "license": "MIT",

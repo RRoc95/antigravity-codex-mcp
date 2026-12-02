@@ -4,7 +4,7 @@ Antigravity writes a **requirements-only** brief. Keep it proportional; a typo f
 
 | Kind | Sandbox | Antigravity includes | Codex delivers |
 | --- | --- | --- | --- |
-| design | read-only (forced) | User goal, scenarios, functional scope and non-goals, acceptance criteria, fixed constraints | Technical plan, rejected alternatives, criterion-by-criterion coverage and verification, risks/hidden bugs with evidence, open product questions, implementation steps |
+| design | workspace-write (non-editing by instruction + write-approval guard; preserves prompt cache) | User goal, scenarios, functional scope and non-goals, acceptance criteria, fixed constraints | Technical plan, rejected alternatives, criterion-by-criterion coverage and verification, risks/hidden bugs with evidence, open product questions, implementation steps |
 | implementation | workspace-write | Same requirements plus the user's product decisions; reference the plan confirmed in this conversation | Implemented change and verification evidence |
 | bugfix | workspace-write | Symptom, expected behavior, reproduction if known; any suspected cause labelled as a hypothesis | Root cause with evidence, fix, regression checks |
 | review | read-only (forced) | Only when the user explicitly asks Codex to review: what to review and the acceptance criteria | Findings with severity, evidence and impact; what was checked and found clean |
@@ -20,4 +20,4 @@ Do not require Git initialization, an initial commit or a clean checkout for eve
 
 Use local model/effort defaults unless the user specifies otherwise. Discover explicit selections from `codex_models`; do not substitute a weaker model or lower effort without explanation.
 
-Phase transitions stay in the same conversation: design → implementation uses `codex_send` `mode: "next"` with an updated `implementation`/`bugfix` brief and `sandbox: "workspace-write"`. Do not add a self-review turn unless the user explicitly asks for one. Change permissions only within existing user authorization, and never through a running turn's steering request.
+Phase transitions stay in the same conversation: design → implementation uses `codex_send` `mode: "next"` with an updated `implementation`/`bugfix` brief (the bridge automatically sends only changed fields and the phase transition to preserve prompt cache) without changing `sandbox` so `thread/resume` is not triggered. Only `research`/`review` use a `read-only` sandbox and require `sandbox: "workspace-write"` if promoted to edits. Do not add a self-review turn unless the user explicitly asks for one. Change permissions only within existing user authorization, and never through a running turn's steering request.

@@ -83,13 +83,13 @@
 1. Antigravity 结合对话与项目现状，把用户诉求整理为**纯需求 brief**：原始诉求、目标、使用场景/背景、功能范围与非目标、可观察的验收标准、用户或项目固定的约束。
 2. 常规、可逆的细节由 Antigravity 自行补全（写入 `assumptions`）；只有影响结果的产品歧义才问用户。**brief 中不写技术方案。**
 
-### 阶段二：方案设计（Codex 主导，只读）
-1. Antigravity 调用一次 `codex_delegate`（`brief.kind: "design"`，桥接强制 `sandbox: "read-only"`），由 Codex 阅读代码并给出：现状分析、推荐方案与被否决的备选、逐条验收标准的满足与验证方式、风险/边界/隐藏 Bug（附证据）、待用户拍板的产品问题、实施步骤与验证计划。保存 `conversation_id`，通过 `codex_wait` + `codex_result` 取回完整方案。
-2. Antigravity **只做需求覆盖检查**：每条验收标准是否都有对应、是否偏离范围、产品问题是否已列出。产品问题转问用户；需求层面的补充或纠正通过 `codex_send`（`mode: "next"`，同一 `conversation_id`，保持 `sandbox: "read-only"`）反馈，最多 **3 轮**。**不对技术方案本身挑刺或改写。**
-3. 向用户如实汇报 Codex 的方案（推荐方案、备选取舍、风险、待决问题），获得用户确认后再进入实现。
+### 阶段二：方案设计（Codex 主导，只出方案不改码）
+1. Antigravity 调用一次 `codex_delegate`（`brief.kind: "design"`，默认保持 `workspace-write` 沙箱以在进入实现阶段时避免触发 `thread/resume` 击穿 Codex 提示词缓存；由设计阶段指令与桥接层文件修改审批拦截保证不改文件；纯调研/评审 `research`/`review` 仍强制 `read-only`），由 Codex 阅读代码并给出：现状分析、推荐方案与被否决的备选、逐条验收标准的满足与验证方式、风险/边界/隐藏 Bug（附证据）、待用户拍板的产品问题、实施步骤与验证计划。保存 `conversation_id`，通过 `codex_wait` + `codex_result` 取回完整方案。
+2. Antigravity **只做需求覆盖检查**：每条验收标准是否都有对应、是否偏离范围、产品问题是否已列出。产品问题转问用户；需求层面的补充或纠正通过 `codex_send`（`mode: "next"`，同一 `conversation_id`）反馈，最多 **3 轮**。**不对技术方案本身挑刺或改写。**
+3. 向用户如实汇报 Codex 的方案（推荐方案、备选取舍、风险、待决问题），获得用户确认后再进入实现（范围明确的小需求可直接跳过方案阶段以 `implementation` 启动，减少冷启动与等待过期）。
 
 ### 阶段三：编码实现（Codex，单写者原则）
-1. 在同一个 `conversation_id` 上调用 `codex_send`（`mode: "next"`，`sandbox: "workspace-write"`，附 `kind: "implementation"` 或 `"bugfix"` 的更新 brief：同样的需求 + 用户已确认的产品决策），指令为“按本会话已确认的方案实现”。**技术任务拆分由 Codex 自行决定**；需求过大时，Antigravity 只按用户可见的里程碑分批派发，不按技术层拆分。
+1. 在同一个 `conversation_id` 上调用 `codex_send`（`mode: "next"`，附 `kind: "implementation"` 或 `"bugfix"` 的更新 brief：同样的需求 + 用户已确认的产品决策；沙箱未变化时不传 `sandbox`，桥接自动仅向 Codex 发送增量变更以保缓存），指令为“按本会话已确认的方案实现”。**技术任务拆分由 Codex 自行决定**；需求过大时，Antigravity 只按用户可见的里程碑分批派发，不按技术层拆分。
 2. **文件修改权隔离**：协作期间仅由 Codex 修改源码，Antigravity 保持只读。
 3. **不安排 Codex 自审轮次**：实现完成后直接进入行为验收，除非用户明确要求，不再额外发起 `kind: "review"` 的自审。
 
